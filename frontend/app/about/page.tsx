@@ -93,8 +93,8 @@ export default function AboutPage() {
           <ShieldCheck size={18} className="text-accent" strokeWidth={1.75} />
           <p className="mt-3 font-medium text-ink">Verified, not assumed</p>
           <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-muted">
-            Every claim↔citation pair is re-checked by a strict LLM judge; when the
-            documentation cannot answer, the system refuses instead of guessing.
+            A second model checks every sentence against the passages it cites. Sentences
+            without support are removed, and with none left the system refuses.
           </p>
         </div>
         <div className="card p-5">
@@ -136,11 +136,15 @@ export default function AboutPage() {
       {/* Results */}
       <section className="mb-14">
         <div className="mb-4 flex items-baseline justify-between">
-          <h2 className="font-serif text-2xl tracking-tight text-ink">Measured results</h2>
+          <h2 className="font-serif text-2xl tracking-tight text-ink">Measured results, August 2026</h2>
           <Link href="/performance" className="text-[0.8125rem] text-accent hover:underline">
             View live telemetry →
           </Link>
         </div>
+        <p className="mb-4 max-w-2xl text-[0.8125rem] leading-relaxed text-muted">
+          Measured with Llama 3.3 70B, which Groq has since retired. The system now
+          runs on gpt-oss-120b and these figures are being measured again.
+        </p>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {RESULTS.map((r) => (
             <div key={r.label} className="card p-4">
@@ -225,9 +229,9 @@ export default function AboutPage() {
             <GitBranch size={18} className="text-accent" strokeWidth={1.75} />
             <p className="mt-3 font-medium text-ink">CI with an eval gate</p>
             <p className="mt-1.5 text-[0.8125rem] leading-relaxed text-muted">
-              Lint, strict typing, 107 unit tests, dependency audit, Docker build —
-              plus a real-stack suite that fails if faithfulness or citation accuracy
-              regresses.
+              Lint, strict typing, unit tests, dependency audit, Docker build, plus a
+              real-stack suite that fails if faithfulness, citation accuracy or refusals
+              regress.
             </p>
           </div>
           <div className="card p-5">

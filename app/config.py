@@ -22,10 +22,11 @@ class ModelRegistry(BaseModel):
     embedding_model_id: str = "intfloat/multilingual-e5-large"
     embedding_dim: int = 1024
     llm_provider: str = "groq"
-    llm_model: str = "llama-3.3-70b-versatile"
-    judge_model: str = "llama-3.1-8b-instant"
+    llm_model: str = "openai/gpt-oss-120b"
+    judge_model: str = "openai/gpt-oss-20b"
+    safety_model: str = "openai/gpt-oss-safeguard-20b"
     reranker_cross_encoder_id: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-    reranker_llm_judge_model: str = "llama-3.3-70b-versatile"
+    reranker_llm_judge_model: str = "openai/gpt-oss-20b"
 
 
 class Settings(BaseSettings):
@@ -34,6 +35,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_prefix=ENV_PREFIX,
+        # GROUNDEDDOCS_MODELS_LLM_MODEL -> models.llm_model
+        env_nested_delimiter="_",
+        env_nested_max_split=1,
         case_sensitive=False,
         extra="ignore",
     )
@@ -45,6 +49,13 @@ class Settings(BaseSettings):
     # Security: API key auth enforced from Phase 5 onward; when unset the
     # service runs open (local development only).
     api_key: str | None = None
+
+    # Access rights: API key -> groups, as JSON: {"key-hr": ["hr"], "key-admin": ["*"]}.
+    # `*` is the admin role. When set, only these keys (and `api_key`, as admin) work.
+    access_keys: dict[str, list[str]] = Field(default_factory=dict)
+
+    # Key the MCP server uses to identify itself; it gets that key's rights.
+    mcp_api_key: str | None = None
 
     # Rate limiting (Phase 5)
     api_rate_limit_max: int = 60
@@ -96,7 +107,9 @@ class Settings(BaseSettings):
     fusion_sparse_weight: float = 1.0
 
     # Grounded generation
-    generation_max_tokens: int = 1024
+    # Includes the model's hidden reasoning tokens.
+    generation_max_tokens: int = 2048
+    generation_reasoning_effort: str = "low"  # low | medium | high (gpt-oss models)
     generation_temperature: float = 0.0
     generation_context_k: int = 6
     generation_insufficient_sentinel: str = "INSUFFICIENT_INFORMATION"
@@ -109,6 +122,10 @@ class Settings(BaseSettings):
     dedup_mode: str = "skip"  # skip | flag
     dedup_scope: str = "all"  # all | same_document
     dedup_top_k: int = 5
+    # Hold back documents that look like they give orders to the assistant.
+    ingestion_quarantine: bool = True
+    # The company's own domains. When set, uploads that point anywhere else are held back.
+    trusted_domains: list[str] = Field(default_factory=list)
 
     models: ModelRegistry = ModelRegistry()
 

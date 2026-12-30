@@ -64,6 +64,8 @@ class AskResponse(BaseModel):
     answer: str
     insufficient: bool
     confidence: float
+    partial: bool = False
+    withheld_sentences: int = 0
     citations: list[CitationSchema] = Field(default_factory=list)
     sentences: list[SentenceSchema] = Field(default_factory=list)
     breakdown: LatencyBreakdown
@@ -81,6 +83,9 @@ class IngestResult(BaseModel):
     inserted: int
     skipped: int
     flagged: int
+    access: list[str] = Field(default_factory=list)
+    quarantined: bool = False
+    safety_flags: list[str] = Field(default_factory=list)
     strategy_counts: dict[str, int] = Field(default_factory=dict)
     duration_ms: float
 
@@ -95,6 +100,9 @@ class DocumentInfo(BaseModel):
     document_id: str
     format: str
     chunk_count: int
+    access: list[str] = Field(default_factory=list)
+    quarantined: bool = False
+    safety_flags: list[str] = Field(default_factory=list)
 
 
 class DocumentsResponse(BaseModel):

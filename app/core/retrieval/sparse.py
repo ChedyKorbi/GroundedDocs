@@ -12,6 +12,7 @@ from typing import Any
 
 from rank_bm25 import BM25Okapi
 
+from app.access import EVERYTHING, Principal
 from app.store.base import SearchHit, VectorPoint
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -45,7 +46,9 @@ class SparseIndex:
     def is_built(self) -> bool:
         return self._bm25 is not None
 
-    def search(self, query: str, limit: int = 20) -> list[SearchHit]:
+    def search(
+        self, query: str, limit: int = 20, principal: Principal = EVERYTHING
+    ) -> list[SearchHit]:
         if self._bm25 is None or not self._bm25.corpus_size:
             return []
         query_tokens = tokenize(query)
@@ -56,6 +59,8 @@ class SparseIndex:
         hits: list[SearchHit] = []
         for chunk_id, score in ranked:
             if score <= 0:
+                continue
+            if not principal.can_retrieve(self._payloads.get(chunk_id, {})):
                 continue
             hits.append(
                 SearchHit(

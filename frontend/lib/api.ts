@@ -46,6 +46,8 @@ export interface AskResponse {
   question: string;
   answer: string;
   insufficient: boolean;
+  partial: boolean;
+  withheld_sentences: number;
   confidence: number;
   citations: Citation[];
   sentences: Sentence[];
@@ -59,6 +61,9 @@ export interface DocumentInfo {
   document_id: string;
   format: string;
   chunk_count: number;
+  access: string[];
+  quarantined: boolean;
+  safety_flags: string[];
 }
 
 export interface DocumentsResponse {
@@ -75,6 +80,9 @@ export interface IngestResult {
   inserted: number;
   skipped: number;
   flagged: number;
+  access: string[];
+  quarantined: boolean;
+  safety_flags: string[];
   strategy_counts: Record<string, number>;
   duration_ms: number;
 }
@@ -203,6 +211,8 @@ export const api = {
         ? { headers: { "X-API-Key": process.env.NEXT_PUBLIC_GROUNDEDDOCS_API_KEY } }
         : {}),
     }),
+  releaseDocument: (id: string) =>
+    apiFetch<DocumentInfo>(`/documents/${encodeURIComponent(id)}/release`, { method: "POST" }),
   metrics: () => apiFetch<MetricsResponse>("/metrics"),
   evalSummary: () => apiFetch<EvalSummary>("/eval"),
   reindex: () => apiFetch<ReindexResponse>("/reindex", { method: "POST" }),

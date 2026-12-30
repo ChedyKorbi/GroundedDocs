@@ -23,6 +23,7 @@ from app.core.ingestion.models import Chunk
 from app.logging import get_logger
 from app.services.embeddings import EmbeddingService
 from app.services.loaders import LoadedSegment, UnsupportedFormatError, detect_format, load_document
+from app.services.safety_scan import DocumentScanner
 from app.store.base import VectorPoint, VectorStore
 
 logger = get_logger("app.services.ingestion")
@@ -45,6 +46,9 @@ class IngestReport(BaseModel):
     inserted: int = 0
     skipped: int = 0
     flagged: int = 0
+    access: list[str] = Field(default_factory=list)
+    quarantined: bool = False
+    safety_flags: list[str] = Field(default_factory=list)
     strategy_counts: dict[str, int] = Field(default_factory=dict)
     duration_ms: float = 0.0
 
@@ -60,6 +64,7 @@ class IngestionPipeline:
         overlap: int = 50,
         default_strategy: str = "structure",
         dedup: Deduplicator | None = None,
+        scanner: DocumentScanner | None = None,
     ) -> None:
         self.embedder = embedder
         self.store = store
@@ -67,6 +72,7 @@ class IngestionPipeline:
         self.overlap = overlap
         self.default_strategy = default_strategy
         self.dedup = dedup
+        self.scanner = scanner  # None: the source is trusted
 
     def _make_chunker(self, strategy: str, document_id: str) -> BaseChunker:
         if strategy == "semantic":
@@ -108,13 +114,28 @@ class IngestionPipeline:
             chunk.metadata["source"] = document_id
         return chunks
 
-    def ingest_file(self, path: Path) -> IngestReport:
+    def _scan(self, path: Path, format_name: str, segments: list[LoadedSegment]) -> list[str]:
+        """Scan the source, including markup the loader removes, so a reviewer sees it."""
+        if self.scanner is None:
+            return []
+        if format_name == "pdf":
+            return self.scanner.scan("\n".join(s.text for s in segments))
+        return self.scanner.scan(path.read_text(encoding="utf-8"))
+
+    def ingest_file(self, path: Path, access: list[str] | None = None) -> IngestReport:
+        """Ingest one file. `access` (from the uploader) overrides the file's own label."""
         import time
 
         start = time.perf_counter()
         format_name = detect_format(path)
         document_id = path.stem
         segments = load_document(path)
+        labels = access or sorted({g for s in segments for g in s.access})
+        safety_flags = self._scan(path, format_name, segments)
+        quarantined = bool(safety_flags)
+        if quarantined:
+            # Its own id: a held-back upload must not replace a good document of that name.
+            document_id = f"{document_id}.quarantined"
 
         chunker_seen: dict[str, int] = {}
         all_chunks: list[Chunk] = []
@@ -124,6 +145,9 @@ class IngestionPipeline:
             all_chunks.extend(chunks)
             index += len(chunks)
             for chunk in chunks:
+                chunk.access = labels
+                chunk.quarantined = quarantined
+                chunk.safety_flags = safety_flags
                 chunker_seen[chunk.strategy] = chunker_seen.get(chunk.strategy, 0) + 1
 
         inserted: list[tuple[Chunk, list[float]]] = []
@@ -131,8 +155,8 @@ class IngestionPipeline:
         flagged = 0
         vectors = self.embedder.embed_documents([c.text for c in all_chunks])
         for chunk, vector in zip(all_chunks, vectors, strict=True):
-            if self.dedup:
-                result = self.dedup.check(vector, document_id)
+            if self.dedup and not quarantined:
+                result = self.dedup.check(vector, document_id, labels)
                 chunk.dedup = result
                 if result.decision == "skip":
                     skipped += 1
@@ -163,6 +187,9 @@ class IngestionPipeline:
             inserted=len(inserted),
             skipped=skipped,
             flagged=flagged,
+            access=labels,
+            quarantined=quarantined,
+            safety_flags=safety_flags,
             strategy_counts=chunker_seen,
             duration_ms=round(duration_ms, 2),
         )
@@ -172,7 +199,7 @@ class IngestionPipeline:
         )
         return report
 
-    def ingest_directory(self, path: Path) -> list[IngestReport]:
+    def ingest_directory(self, path: Path, access: list[str] | None = None) -> list[IngestReport]:
         if not path.is_dir():
             raise NotADirectoryError(str(path))
         reports: list[IngestReport] = []
@@ -186,7 +213,7 @@ class IngestionPipeline:
                 ".pdf",
             }:
                 try:
-                    reports.append(self.ingest_file(file_path))
+                    reports.append(self.ingest_file(file_path, access=access))
                 except UnsupportedFormatError as exc:
                     logger.warning(
                         "unsupported_file_skipped",

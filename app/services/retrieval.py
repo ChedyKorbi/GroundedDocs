@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.access import EVERYTHING, Principal
 from app.config import get_settings
 from app.core.retrieval.fusion import rrf_fuse
 from app.core.retrieval.rerank import Reranker
@@ -76,6 +77,7 @@ class HybridRetriever:
         top_k: int | None = None,
         dense_only: bool = False,
         sparse_only: bool = False,
+        principal: Principal = EVERYTHING,
     ) -> RetrievalResult:
         import time as _time
 
@@ -88,13 +90,13 @@ class HybridRetriever:
             query_vector = self.embedder.embed_queries([query])[0]
             latencies["embed_ms"] = (_time.perf_counter() - t0) * 1000.0
             t0 = _time.perf_counter()
-            dense_hits = self.store.search(query_vector, limit=self.dense_k)
+            dense_hits = self.store.search(query_vector, limit=self.dense_k, principal=principal)
             latencies["dense_ms"] = (_time.perf_counter() - t0) * 1000.0
 
         sparse_hits: list[SearchHit] = []
         if not dense_only:
             t0 = _time.perf_counter()
-            sparse_hits = self.sparse.search(query, limit=self.sparse_k)
+            sparse_hits = self.sparse.search(query, limit=self.sparse_k, principal=principal)
             latencies["sparse_ms"] = (_time.perf_counter() - t0) * 1000.0
 
         t0 = _time.perf_counter()

@@ -6,7 +6,7 @@ version bump and a dated note here BEFORE the code change.** The authoritative
 OpenAPI spec is generated at `/openapi.json`; this document pins the stable
 contract semantics.
 
-Version: **1** (frozen Phase 5). Last change: initial freeze.
+Version: **1** (frozen Phase 5). Last change: rev 5 (2026-12-30).
 
 ## Conventions
 
@@ -14,10 +14,12 @@ Version: **1** (frozen Phase 5). Last change: initial freeze.
   ```json
   {"error": {"code": "unauthorized", "message": "a valid API key is required", "request_id": "..."}}
   ```
-- Error codes: `unauthorized` (401), `rate_limited` (429), `not_found` (404),
+- Error codes: `unauthorized` (401), `forbidden` (403), `rate_limited` (429), `not_found` (404),
   `method_not_allowed` (405), `service_unavailable` (503), `internal_error` (500).
-- Auth: `X-API-Key: <key>` header, required only when `GROUNDEDDOCS_API_KEY` is
-  set. `/health` is always unauthenticated (liveness probes).
+- Auth: `X-API-Key: <key>` header, required only when `GROUNDEDDOCS_API_KEY` or
+  `GROUNDEDDOCS_ACCESS_KEYS` is set. A key is either an administrator or a member of
+  named groups; a group key sees unlabelled documents and those labelled for its
+  groups. Routes marked *admin* answer other keys with 403. `/health` is always unauthenticated (liveness probes).
 - Every response carries `X-Request-ID`; `/ask` echoes it in the body.
 - Rate limiting: token bucket per client IP
   (`api_rate_limit_max` per `api_rate_limit_window_seconds`). 429 when exceeded.
@@ -28,11 +30,12 @@ Version: **1** (frozen Phase 5). Last change: initial freeze.
 |--------|------|------|---------|
 | GET | `/health` | no | Liveness + readiness (Qdrant + index) |
 | POST | `/ask` | yes | Grounded question answering |
-| POST | `/ingest` | yes | Upload document(s), multipart `files` |
+| POST | `/ingest` | admin | Upload document(s), multipart `files`, optional `access` |
 | GET | `/documents` | yes | List ingested documents |
-| DELETE | `/documents/{document_id}` | yes | Delete a document's chunks (204) |
-| POST | `/reindex` | yes | Zero-downtime re-embed index rebuild |
-| GET | `/metrics` | yes | Aggregated observability + recent queries |
+| DELETE | `/documents/{document_id}` | admin | Delete a document's chunks (204) |
+| POST | `/documents/{document_id}/release` | admin | Release a held-back document after review |
+| POST | `/reindex` | admin | Zero-downtime re-embed index rebuild |
+| GET | `/metrics` | admin | Aggregated observability + recent queries |
 | GET | `/eval` | yes | Latest published evaluation summary |
 
 ## POST /ask
@@ -48,6 +51,8 @@ Response `200`:
   "question": "...",
   "answer": "...",
   "insufficient": false,
+  "partial": false,
+  "withheld_sentences": 0,
   "confidence": 0.974,
   "citations": [{"index": 1, "chunk_id": "uuid", "supported": true, "reason": "...", "text": "source snippet"}],
   "sentences": [{"sentence": "...", "checks": [{"index": 1, "chunk_id": "uuid", "supported": true, "reason": "..."}]}],
@@ -60,7 +65,7 @@ Response `200`:
     "verify_input_tokens": 210, "verify_output_tokens": 24,
     "total_tokens": 784, "cost_usd": 0.000404
   },
-  "models": {"llm_model": "llama-3.3-70b-versatile", "embedding_model": "intfloat/multilingual-e5-large", "reranker": "cross_encoder"},
+  "models": {"llm_model": "openai/gpt-oss-120b", "embedding_model": "intfloat/multilingual-e5-large", "reranker": "cross_encoder"},
   "request_id": "..."
 }
 ```
@@ -68,8 +73,13 @@ Response `200`:
 Semantics:
 - `insufficient=true` → `answer` is `""`, `confidence` is `0.0`; no citations.
 - `confidence` is the composite confidence (retrieval + verification + coverage + completeness).
-- `supported=false` on a citation means the verifier flagged it; consumers should
-  render it as a caveat, not drop the answer.
+- The answer holds only sentences the verifier found in a passage they cite.
+  `withheld_sentences` counts the ones removed; when none is left, `insufficient=true`.
+- `partial=true` → part of the question is not covered; the answer says so at its end.
+- `supported=false` on a citation means that passage does not carry the sentence,
+  although another cited passage does; render it as a caveat.
+- `503` when the language model is unavailable (retired model, rejected key, used-up
+  quota). An outage is never reported as "not in the documents".
 - `breakdown.*` stage latencies are `null` when a stage did not run (e.g.
   `sparse_ms` is null for `retrieval_method=dense_only`).
 
@@ -78,12 +88,20 @@ Semantics:
 Multipart form field `files` (one or more). Supported extensions:
 `.md`, `.markdown`, `.txt`, `.html`, `.htm`, `.pdf`.
 
+Optional form field `access`: comma-separated groups that may read the files. A
+document can also carry its own label in front matter (`access: hr, legal`).
+
+Each new document is scanned for instructions aimed at the assistant. A suspicious
+one is stored with `quarantined=true` under `<name>.quarantined`, is never used in
+an answer, and waits for an administrator. `safety_flags` quotes what was found.
+
 Response `200`:
 ```json
 {
   "documents": [
     {"file": "doc.md", "document_id": "doc", "format": "md", "segments": 1,
      "chunks_total": 14, "inserted": 14, "skipped": 0, "flagged": 0,
+     "access": [], "quarantined": false, "safety_flags": [],
      "strategy_counts": {"structure": 14}, "duration_ms": 1459.24}
   ],
   "total_inserted": 14,
@@ -95,8 +113,15 @@ Response `200`:
 
 Response `200`:
 ```json
-{"documents": [{"document_id": "employee-handbook", "format": "md", "chunk_count": 14}], "total_chunks": 33}
+{"documents": [{"document_id": "employee-handbook", "format": "md", "chunk_count": 14, "access": [], "quarantined": false, "safety_flags": []}], "total_chunks": 33}
 ```
+
+Lists only what the caller may read. Held-back documents appear to administrators only.
+
+## POST /documents/{document_id}/release
+
+Makes a held-back document usable. `200` with the document entry; `404` when no
+held-back document has that id.
 
 ## DELETE /documents/{document_id}
 
@@ -140,6 +165,10 @@ ready; otherwise `degraded` (liveness still 200).
 
 ## Revision log
 
+- **2026-12-30** — v1 rev 5: access rights (group keys, `access` label, 403
+  `forbidden`, admin-only routes); upload scan and `POST /documents/{id}/release`;
+  `/ask` adds `partial` and `withheld_sentences`, and no longer returns unsupported
+  sentences; 503 on a language-model outage. Existing fields keep their shape.
 - **2026-08-14** — v1 rev 4: new `GET /eval` endpoint (latest evaluation
   summary: faithfulness, relevance, citation accuracy, recall, calibration).
 - **2026-08-14** — v1 rev 3: `/ask` citations and sentence checks gain `text`

@@ -13,13 +13,14 @@ from typing import Any
 
 from qdrant_client import QdrantClient
 
+from app.access import EVERYTHING, Principal
 from app.config import Settings, get_settings
 from app.core.retrieval.rerank import CrossEncoderReranker
 from app.core.retrieval.sparse import SparseIndex
 from app.services.embeddings import EmbeddingService
-from app.services.generation import GenerationService
-from app.services.llm import LLMClient
+from app.services.generation import build_generation_service
 from app.services.retrieval import HybridRetriever
+from app.services.safety_scan import build_scanner
 from app.store.base import VectorPoint
 from app.store.index import IndexManager
 from app.store.qdrant import QdrantStore
@@ -73,21 +74,8 @@ class AppServices:
             dense_weight=self.settings.fusion_dense_weight,
             sparse_weight=self.settings.fusion_sparse_weight,
         )
-        self.generation = GenerationService(
-            llm=LLMClient(
-                api_keys=self.settings.effective_groq_keys,
-                model=self.settings.models.llm_model,
-                temperature=self.settings.generation_temperature,
-                max_tokens=self.settings.generation_max_tokens,
-            ),
-            verify_llm=LLMClient(
-                api_keys=self.settings.effective_groq_keys,
-                model=self.settings.models.judge_model,
-                temperature=0.0,
-                max_tokens=512,
-            ),
-            context_k=self.settings.generation_context_k,
-        )
+        self.generation = build_generation_service(self.settings)
+        self.scanner = build_scanner(self.settings)
 
     def _resolve_active(self) -> str:
         active = self.index.active_collection()
@@ -152,16 +140,23 @@ class AppServices:
         self.refresh_sparse()
         return [r.model_dump(mode="json") for r in reports]
 
-    def documents(self) -> list[dict[str, Any]]:
+    def documents(self, principal: Principal = EVERYTHING) -> list[dict[str, Any]]:
+        """Documents the caller may read. Only admins see the quarantined ones."""
         counts: dict[str, dict[str, Any]] = {}
         for point in self.store.all_points():
+            quarantined = bool(point.payload.get("quarantined", False))
+            if not principal.can_read(point.payload) or (quarantined and not principal.is_admin):
+                continue
             document_id = point.payload.get("document_id", "unknown")
             entry = counts.setdefault(
                 document_id,
                 {
                     "document_id": document_id,
-                    "format": point.payload.get("format", "?"),
+                    "format": (point.payload.get("metadata") or {}).get("format", "?"),
                     "chunk_count": 0,
+                    "access": point.payload.get("access") or [],
+                    "quarantined": quarantined,
+                    "safety_flags": point.payload.get("safety_flags") or [],
                 },
             )
             entry["chunk_count"] += 1
@@ -172,6 +167,15 @@ class AppServices:
         if deleted:
             self.refresh_sparse()
         return deleted
+
+    def release_document(self, document_id: str) -> dict[str, Any] | None:
+        """Make a quarantined document searchable after an administrator reviewed it."""
+        held = {d["document_id"] for d in self.documents() if d["quarantined"]}
+        if document_id not in held:
+            return None
+        self.store.release_document(document_id)
+        self.refresh_sparse()
+        return next(d for d in self.documents() if d["document_id"] == document_id)
 
     def reindex(self) -> dict[str, Any]:
         """Zero-downtime reindex: build a new version, re-embed, atomic swap."""

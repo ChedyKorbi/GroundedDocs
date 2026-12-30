@@ -132,6 +132,10 @@ scripts/eval_retrieval.py         Phase 2 retrieval-only harness (refactored to 
 
 ## 7. Results
 
+> These figures were measured in August 2026 with models Groq shut down on
+> 16 August 2026. The current models and the safety results are in
+> [SECURITY.md](../SECURITY.md).
+
 ### Full evaluation — hybrid, 48 questions, `multilingual-e5-large` + `llama-3.3-70b-versatile` + `ms-marco-MiniLM-L-6-v2`
 
 | metric | value |

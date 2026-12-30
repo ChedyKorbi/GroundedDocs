@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from app.services.llm import LLMClient
+from app.services.llm import LLMClient, LLMUnavailableError
 
 FAITHFULNESS_SYSTEM_PROMPT = (
     "You are a strict faithfulness scorer for a grounded QA system.\n"
@@ -81,6 +81,8 @@ class FaithfulnessJudge:
                 FAITHFULNESS_SYSTEM_PROMPT, build_faithfulness_prompt(question, answer, contexts)
             )
             raw_claims = verdict.get("claims", [])
+        except LLMUnavailableError:
+            raise  # an outage must not be recorded as a score of zero
         except Exception:  # noqa: BLE001
             return FaithfulnessResult(score=0.0)
         claims = [
@@ -115,5 +117,7 @@ class RelevanceJudge:
             return RelevanceResult(
                 score=max(0.0, min(score, 1.0)), reason=str(verdict.get("reason", ""))
             )
+        except LLMUnavailableError:
+            raise  # an outage must not be recorded as a score of zero
         except Exception:  # noqa: BLE001
             return RelevanceResult(score=0.0, reason="judge call failed")

@@ -1,5 +1,6 @@
 """Cost estimation tests."""
 
+from app.config import ModelRegistry
 from app.core.cost import PRICING, estimate_cost
 
 
@@ -22,7 +23,9 @@ def test_small_batch() -> None:
     assert 0 < cost < 0.001
 
 
-def test_judge_model_cheaper() -> None:
-    large = estimate_cost("llama-3.3-70b-versatile", 100_000, 0)
-    small = estimate_cost("llama-3.1-8b-instant", 100_000, 0)
-    assert small < large
+def test_configured_models_have_a_price_and_judge_is_cheaper() -> None:
+    models = ModelRegistry()
+    assert models.llm_model in PRICING
+    assert models.judge_model in PRICING
+    large = estimate_cost(models.llm_model, 100_000, 0)
+    assert estimate_cost(models.judge_model, 100_000, 0) < large

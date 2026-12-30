@@ -41,14 +41,22 @@ class Deduplicator:
         self.scope = scope
         self.top_k = top_k
 
-    def check(self, vector: list[float], document_id: str) -> DedupInfo:
-        """Return the dedup decision for a chunk embedding."""
+    def check(
+        self, vector: list[float], document_id: str, access: list[str] | None = None
+    ) -> DedupInfo:
+        """Return the dedup decision for a chunk embedding.
+
+        A match only counts when the same people can read it. Otherwise skipping
+        the new chunk would hide it from callers who cannot see the original.
+        """
         filter_payload = None
         if self.scope == "same_document":
             filter_payload = {"document_id": document_id}
         hits = self.store.search(vector, limit=self.top_k, filter_payload=filter_payload)
         for hit in hits:
-            if hit.score >= self.threshold:
+            same_readers = (hit.payload.get("access") or []) == (access or [])
+            usable = same_readers and not hit.payload.get("quarantined", False)
+            if usable and hit.score >= self.threshold:
                 decision = "skip" if self.mode == "skip" else "flag"
                 return DedupInfo(
                     decision=decision,

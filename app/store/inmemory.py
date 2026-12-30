@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from app.access import Principal
 from app.store.base import SearchHit, VectorPoint
 
 
@@ -39,6 +40,7 @@ class InMemoryVectorStore:
         vector: list[float],
         limit: int = 10,
         filter_payload: dict[str, Any] | None = None,
+        principal: Principal | None = None,
     ) -> list[SearchHit]:
         query = self._normalize(np.asarray(vector, dtype=np.float32))
         scores: list[SearchHit] = []
@@ -46,6 +48,8 @@ class InMemoryVectorStore:
             if filter_payload and not all(
                 point.payload.get(key) == value for key, value in filter_payload.items()
             ):
+                continue
+            if principal is not None and not principal.can_retrieve(point.payload):
                 continue
             score = float(np.dot(self._vectors[i], query))
             scores.append(SearchHit(id=point.id, score=score, payload=point.payload))
@@ -73,6 +77,11 @@ class InMemoryVectorStore:
         self._points = [p for _, p in pairs]
         self._index = {p.id: i for i, p in enumerate(self._points)}
         return len(self._points) < before
+
+    def release_document(self, document_id: str) -> None:
+        for point in self._points:
+            if point.payload.get("document_id") == document_id:
+                point.payload["quarantined"] = False
 
     @staticmethod
     def _normalize(vector: np.ndarray) -> np.ndarray:

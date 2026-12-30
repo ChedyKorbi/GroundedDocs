@@ -168,16 +168,16 @@ function Diagnostics({ result }: { result: AskResponse }) {
   );
 }
 
-function InsufficientCard() {
+function InsufficientCard({ withheld }: { withheld: number }) {
   return (
     <div className="card flex items-start gap-3 border-warn/30 p-5">
       <CircleSlash size={18} className="mt-0.5 shrink-0 text-warn" strokeWidth={1.75} />
       <div>
         <p className="font-medium text-ink">Insufficient information</p>
         <p className="mt-1 text-sm leading-relaxed text-muted">
-          The indexed documentation does not contain enough evidence to answer
-          this question. GroundedDocs refuses to guess rather than fabricate an
-          answer.
+          {withheld > 0
+            ? "An answer was drafted, but no source supported it, so it is not shown."
+            : "The indexed documentation does not contain enough evidence to answer this question. GroundedDocs refuses to guess rather than fabricate an answer."}
         </p>
       </div>
     </div>
@@ -320,10 +320,17 @@ export function AskClient() {
             </div>
 
             {result.insufficient ? (
-              <InsufficientCard />
+              <InsufficientCard withheld={result.withheld_sentences} />
             ) : (
               <div className="card p-6">
                 <AnswerBody answer={result.answer} />
+                {result.withheld_sentences > 0 && (
+                  <p className="mt-4 text-[0.8125rem] text-muted">
+                    {result.withheld_sentences === 1
+                      ? "1 sentence was removed because no source supported it."
+                      : `${result.withheld_sentences} sentences were removed because no source supported them.`}
+                  </p>
+                )}
               </div>
             )}
 

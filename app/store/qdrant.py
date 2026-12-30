@@ -11,6 +11,7 @@ from typing import Any
 
 from qdrant_client import QdrantClient, models
 
+from app.access import Principal
 from app.logging import get_logger
 from app.store.base import SearchHit, VectorPoint
 
@@ -64,18 +65,20 @@ class QdrantStore:
         vector: list[float],
         limit: int = 10,
         filter_payload: dict[str, Any] | None = None,
+        principal: Principal | None = None,
     ) -> list[SearchHit]:
-        query_filter = None
-        if filter_payload:
-            query_filter = models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key=key,
-                        match=models.MatchValue(value=value),
-                    )
-                    for key, value in filter_payload.items()
-                ]
+        must: list[Any] = [
+            models.FieldCondition(key=key, match=models.MatchValue(value=value))
+            for key, value in (filter_payload or {}).items()
+        ]
+        must_not: list[Any] = []
+        if principal is not None:
+            must_not.append(
+                models.FieldCondition(key="quarantined", match=models.MatchValue(value=True))
             )
+            if not principal.is_admin:
+                must.append(_readable_by(principal))
+        query_filter = models.Filter(must=must, must_not=must_not) if must or must_not else None
         response = self.client.query_points(
             collection_name=self.collection,
             query=vector,
@@ -104,15 +107,33 @@ class QdrantStore:
         ]
 
     def delete_by_document(self, document_id: str) -> bool:
-        selector = models.FilterSelector(
-            filter=models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="document_id", match=models.MatchValue(value=document_id)
-                    )
-                ]
-            )
+        result = self.client.delete(
+            collection_name=self.collection, points_selector=_document_selector(document_id)
         )
-        result = self.client.delete(collection_name=self.collection, points_selector=selector)
         logger.info("deleted_document_chunks", extra={"document_id": document_id})
         return bool(result)
+
+    def release_document(self, document_id: str) -> None:
+        self.client.set_payload(
+            collection_name=self.collection,
+            payload={"quarantined": False},
+            points=_document_selector(document_id),
+        )
+        logger.info("released_document", extra={"document_id": document_id})
+
+
+def _document_selector(document_id: str) -> models.FilterSelector:
+    condition = models.FieldCondition(key="document_id", match=models.MatchValue(value=document_id))
+    return models.FilterSelector(filter=models.Filter(must=[condition]))
+
+
+def _readable_by(principal: Principal) -> models.Filter:
+    """Unlabelled chunks, or chunks sharing a group with the caller."""
+    return models.Filter(
+        should=[
+            models.IsEmptyCondition(is_empty=models.PayloadField(key="access")),
+            models.FieldCondition(
+                key="access", match=models.MatchAny(any=sorted(principal.groups))
+            ),
+        ]
+    )

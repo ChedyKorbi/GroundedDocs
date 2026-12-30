@@ -13,7 +13,7 @@ import logging
 import sys
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TextIO
 
 _STANDARD_ATTRS = frozenset(
     (
@@ -74,13 +74,13 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 
-def setup_logging(level: str = "INFO") -> None:
-    """Configure the root logger to emit structured JSON to stdout."""
+def setup_logging(level: str = "INFO", stream: TextIO | None = None) -> None:
+    """Configure the root logger to emit structured JSON (to stdout by default)."""
     root = logging.getLogger()
     root.setLevel(level.upper())
     for handler in list(root.handlers):
         root.removeHandler(handler)
-    handler = logging.StreamHandler(sys.stdout)
+    handler = logging.StreamHandler(stream or sys.stdout)
     handler.setFormatter(JsonFormatter())
     root.addHandler(handler)
     logging.getLogger("uvicorn").handlers = [handler]

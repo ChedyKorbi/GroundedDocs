@@ -43,6 +43,9 @@ class Chunk(BaseModel):
     language: str = "en"
     metadata: dict[str, Any] = Field(default_factory=dict)
     dedup: DedupInfo | None = None
+    access: list[str] = Field(default_factory=list)  # empty = every caller
+    quarantined: bool = False
+    safety_flags: list[str] = Field(default_factory=list)
 
     @classmethod
     def new(

@@ -39,7 +39,7 @@ from app.core.retrieval.rerank import CrossEncoderReranker
 from app.core.retrieval.sparse import SparseIndex
 from app.services.container import AppServices
 from app.services.embeddings import EmbeddingService
-from app.services.generation import GenerationResult, GenerationService
+from app.services.generation import GenerationResult, GenerationService, build_judge_llm
 from app.services.ingestion import IngestionPipeline
 from app.services.llm import LLMClient
 from app.services.retrieval import HybridRetriever
@@ -103,19 +103,13 @@ class EvalContext:
 
 def build_context() -> EvalContext:
     services = AppServices()
-    judge_llm = LLMClient(
-        api_keys=services.settings.effective_groq_keys,
-        model=services.settings.models.judge_model,
-        temperature=0.0,
-        max_tokens=512,
-    )
     return EvalContext(
         settings=services.settings,
         store=services.store,
         embedder=services.embedder,
         sparse=services.sparse,
         llm=services.generation.llm,
-        judge_llm=judge_llm,
+        judge_llm=build_judge_llm(services.settings),
         generation=services.generation,
     )
 
@@ -325,7 +319,11 @@ def run_full(method: str, limit: int | None, save: bool = True) -> dict[str, Any
 
     golden = load_golden(GOLDEN_PATH)
     gold_map = resolve_gold_chunks(ctx.store, golden)
-    questions = golden["questions"][:limit] if limit else golden["questions"]
+    questions = golden["questions"]
+    if limit and limit < len(questions):
+        # Spread over the set, so a small run still holds every category,
+        # including questions that must be refused.
+        questions = [questions[i * len(questions) // limit] for i in range(limit)]
 
     results: list[dict[str, Any]] = []
     for entry in questions:

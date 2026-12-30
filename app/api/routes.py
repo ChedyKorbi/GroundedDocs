@@ -9,8 +9,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 
+from app.access import Principal, parse_access
 from app.api.auth import verify_api_key
 from app.api.errors import AppError
 from app.api.ratelimit import make_rate_limiter
@@ -37,6 +38,7 @@ from app.core.ingestion.dedup import Deduplicator
 from app.logging import get_logger, get_request_id
 from app.services.container import AppServices
 from app.services.ingestion import IngestionPipeline
+from app.services.llm import LLMUnavailableError
 
 logger = get_logger("app.api.routes")
 
@@ -61,9 +63,20 @@ def _services(request: Request) -> AppServices:
     raise AppError(503, "service_unavailable", f"services unavailable: {error}")
 
 
+def _principal(request: Request) -> Principal:
+    return verify_api_key(request.headers.get("x-api-key"))
+
+
 def _auth_dependency(request: Request) -> AppServices:
     """Routes that require an API key authenticate first, then access services."""
-    verify_api_key(request.headers.get("x-api-key"))
+    _principal(request)
+    return _services(request)
+
+
+def _admin_dependency(request: Request) -> AppServices:
+    """Routes that change the index, or show other callers' questions, need the admin role."""
+    if not _principal(request).is_admin:
+        raise AppError(403, "forbidden", "this action needs an admin key")
     return _services(request)
 
 
@@ -74,11 +87,16 @@ def _rate_limited() -> Callable[[Request], None]:
 
 ServicesDep = Annotated[AppServices, Depends(_services)]
 AuthedServices = Annotated[AppServices, Depends(_auth_dependency)]
+AdminServices = Annotated[AppServices, Depends(_admin_dependency)]
+Caller = Annotated[Principal, Depends(_principal)]
 
 
 @router.post("/ask", response_model=AskResponse, summary="Ask a grounded question")
 def ask(
-    request: AskRequest, services: AuthedServices, _rl: None = Depends(_rate_limited())
+    request: AskRequest,
+    caller: Caller,
+    services: AuthedServices,
+    _rl: None = Depends(_rate_limited()),
 ) -> AskResponse:
     total_start = time.perf_counter()
     retrieval = services.retriever.retrieve(
@@ -86,8 +104,12 @@ def ask(
         top_k=request.top_k,
         dense_only=request.retrieval_method == "dense_only",
         sparse_only=request.retrieval_method == "sparse_only",
+        principal=caller,
     )
-    result = services.generation.generate(request.question, retrieval)
+    try:
+        result = services.generation.generate(request.question, retrieval)
+    except LLMUnavailableError as exc:
+        raise AppError(503, "service_unavailable", str(exc)) from exc
     total_ms = (time.perf_counter() - total_start) * 1000.0
 
     chunk_text = {c.chunk_id: c.text for c in retrieval.chunks}
@@ -125,6 +147,8 @@ def ask(
         question=request.question,
         answer=result.answer,
         insufficient=result.insufficient,
+        partial=result.partial,
+        withheld_sentences=result.withheld_sentences,
         confidence=result.confidence.composite,
         citations=citation_schemas,
         sentences=sentence_schemas,
@@ -186,8 +210,9 @@ def ask(
 
 @router.post("/ingest", response_model=IngestResponse, summary="Ingest uploaded documents")
 async def ingest(
-    services: AuthedServices,
+    services: AdminServices,
     files: list[UploadFile] = File(...),
+    access: str | None = Form(default=None),
     _rl: None = Depends(_rate_limited()),
 ) -> IngestResponse:
     settings = get_settings()
@@ -204,13 +229,17 @@ async def ingest(
             scope=settings.dedup_scope,
             top_k=settings.dedup_top_k,
         ),
+        scanner=services.scanner,
     )
+    labels = parse_access(access) if access and access.strip() else None
     results: list[IngestResult] = []
     with tempfile.TemporaryDirectory() as tmpdir:
         for upload in files:
-            tmp_path = Path(tmpdir) / (upload.filename or "upload")
+            # Keep the name only: a client can send "../../x" as a filename.
+            name = Path((upload.filename or "").replace("\\", "/")).name
+            tmp_path = Path(tmpdir) / (name or "upload")
             tmp_path.write_bytes(await upload.read())
-            report = pipeline.ingest_file(tmp_path)
+            report = pipeline.ingest_file(tmp_path, access=labels)
             results.append(
                 IngestResult(
                     file=upload.filename or tmp_path.name,
@@ -221,6 +250,9 @@ async def ingest(
                     inserted=report.inserted,
                     skipped=report.skipped,
                     flagged=report.flagged,
+                    access=report.access,
+                    quarantined=report.quarantined,
+                    safety_flags=report.safety_flags,
                     strategy_counts=report.strategy_counts,
                     duration_ms=report.duration_ms,
                 )
@@ -234,19 +266,31 @@ async def ingest(
 
 
 @router.get("/documents", response_model=DocumentsResponse, summary="List ingested documents")
-def documents(services: AuthedServices) -> DocumentsResponse:
-    infos = [DocumentInfo(**d) for d in services.documents()]
-    return DocumentsResponse(documents=infos, total_chunks=services.store.count())
+def documents(caller: Caller, services: AuthedServices) -> DocumentsResponse:
+    infos = [DocumentInfo(**d) for d in services.documents(caller)]
+    return DocumentsResponse(documents=infos, total_chunks=sum(d.chunk_count for d in infos))
 
 
 @router.delete("/documents/{document_id}", status_code=204, summary="Delete a document's chunks")
-def delete_document(document_id: str, services: AuthedServices) -> None:
+def delete_document(document_id: str, services: AdminServices) -> None:
     if not services.delete_document(document_id):
         raise AppError(404, "not_found", f"document not found: {document_id}")
 
 
+@router.post(
+    "/documents/{document_id}/release",
+    response_model=DocumentInfo,
+    summary="Release a quarantined document after review",
+)
+def release_document(document_id: str, services: AdminServices) -> DocumentInfo:
+    released = services.release_document(document_id)
+    if released is None:
+        raise AppError(404, "not_found", f"no quarantined document: {document_id}")
+    return DocumentInfo(**released)
+
+
 @router.post("/reindex", response_model=ReindexResponse, summary="Zero-downtime reindex")
-def reindex(services: AuthedServices) -> ReindexResponse:
+def reindex(services: AdminServices) -> ReindexResponse:
     report = services.reindex()
     return ReindexResponse(**report)
 
@@ -276,7 +320,7 @@ def health(request: Request) -> HealthResponse:
 
 
 @router.get("/metrics", response_model=MetricsResponse, summary="Observability metrics")
-def metrics(services: AuthedServices) -> MetricsResponse:
+def metrics(services: AdminServices) -> MetricsResponse:
     data = services.querylog.metrics()
     data["model_versions"] = {
         "llm": get_settings().models.llm_model,

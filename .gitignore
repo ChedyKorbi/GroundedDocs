@@ -41,6 +41,7 @@ Thumbs.db
 data/qdrant/
 data/chroma/
 data/query_log.db
+data/eval/runs/*.txt
 logs/
 *.log
 

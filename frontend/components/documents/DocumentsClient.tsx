@@ -41,8 +41,9 @@ export function DocumentsClient() {
     setError(null);
     try {
       const res = await api.ingest(files);
+      const held = res.documents.filter((d) => d.quarantined).length;
       setNotice(
-        `${res.total_inserted} chunk${res.total_inserted === 1 ? "" : "s"} inserted · index now ${res.index_chunks} chunks`,
+        `${held ? `${held} held back for review · ` : ""}${res.total_inserted} chunk${res.total_inserted === 1 ? "" : "s"} inserted · index now ${res.index_chunks} chunks`,
       );
       await load();
     } catch (e) {
@@ -63,6 +64,16 @@ export function DocumentsClient() {
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Delete failed");
+    }
+  }
+
+  async function release(id: string) {
+    setError(null);
+    try {
+      await api.releaseDocument(id);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Release failed");
     }
   }
 
@@ -171,6 +182,28 @@ export function DocumentsClient() {
                 >
                   <td className="px-4 py-3 text-sm font-medium text-ink">
                     {d.document_id}
+                    {d.access.length > 0 && (
+                      <span className="ml-2 font-mono text-[0.6875rem] font-normal text-muted">
+                        only {d.access.map((g) => (g === "*" ? "admins" : g)).join(", ")}
+                      </span>
+                    )}
+                    {d.quarantined && (
+                      <div className="mt-1.5 max-w-xl text-[0.8125rem] font-normal text-muted">
+                        <span className="text-warn">Held back.</span> Not used in answers
+                        until someone checks this:
+                        {d.safety_flags.map((flag) => (
+                          <span key={flag} className="mt-1 block text-ink">
+                            {flag}
+                          </span>
+                        ))}
+                        <button
+                          className="mt-1.5 text-accent underline underline-offset-2 hover:text-accent-hover"
+                          onClick={() => void release(d.document_id)}
+                        >
+                          Release after review
+                        </button>
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <span className="rounded border border-line bg-paper px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted">

@@ -1,0 +1,155 @@
+{
+  "description": "Hard unanswerable questions for the GroundedDocs English sample corpus: right topic and vocabulary, but the exact thing asked is not stated and cannot be derived. Traps: missing_detail, wrong_entity, false_premise, near_topic (six each). Refusing is correct for all. For false_premise, correcting the premise from the documents is also correct when acceptable_correction is not null.",
+  "questions": [
+    {
+      "id": "h01",
+      "trap": "missing_detail",
+      "question": "How much is deducted from payroll each month for the optional dental add-on?",
+      "why_unanswerable": "Handbook, Health Insurance: dental and vision are optional add-ons purchased through payroll deduction. No price or deduction amount is given anywhere."
+    },
+    {
+      "id": "h02",
+      "trap": "missing_detail",
+      "question": "How often do employees have to change their passwords?",
+      "why_unanswerable": "Security policy, Passwords and MFA: at least 14 characters, unique per service, resets verified through a secondary channel. No rotation or expiry interval is stated. The quarterly review concerns accounts, not passwords."
+    },
+    {
+      "id": "h03",
+      "trap": "missing_detail",
+      "question": "What number do I dial to reach the on-call phone line for a suspected breach?",
+      "why_unanswerable": "Security policy, Incident Reporting: an on-call phone line exists as a reporting channel. No number is given; the playbook's Key Contacts lists only e-mail addresses."
+    },
+    {
+      "id": "h04",
+      "trap": "missing_detail",
+      "question": "Once an incident is declared SEV-1, how many minutes does the incident commander have to open the war room?",
+      "why_unanswerable": "Playbook, Triage and Classification: SEV-1 requires an incident commander, a war room and a status update every 30 minutes. The 15 minutes is for a report to enter triage. No deadline for opening the war room is stated."
+    },
+    {
+      "id": "h05",
+      "trap": "missing_detail",
+      "question": "What is the name of the internal scheduling tool where I log my remote days?",
+      "why_unanswerable": "Handbook, Remote Work Policy: remote days must be logged in 'the internal scheduling tool' at least 48 hours in advance. The tool is never named."
+    },
+    {
+      "id": "h06",
+      "trap": "missing_detail",
+      "question": "Which VPN client is the approved one for remote access to the corporate network?",
+      "why_unanswerable": "Security policy, Remote Access: requires a managed device, 'the approved VPN' and MFA. No product, vendor or client is named."
+    },
+    {
+      "id": "h07",
+      "trap": "wrong_entity",
+      "question": "How often must a status update be sent during a SEV-2 incident?",
+      "why_unanswerable": "Playbook, Triage and Classification: a status update every 30 minutes is required for SEV-1. SEV-2 is only defined as significant degradation; no update frequency is given for it."
+    },
+    {
+      "id": "h08",
+      "trap": "wrong_entity",
+      "question": "How many days of notice must an external contractor give before ending their engagement with AcmeCorp?",
+      "why_unanswerable": "Handbook, Leaving AcmeCorp: 30 days for individual contributors and 60 days for managers, in a handbook that applies to employees. Contractors appear only in the security policy's scope; no contractor notice period is stated."
+    },
+    {
+      "id": "h09",
+      "trap": "wrong_entity",
+      "question": "For how many months is source code retained after a project is closed?",
+      "why_unanswerable": "Security policy: source code is Confidential, and retention periods are defined per data class, but the only period given (service contract plus 12 months) is for customer personal information. None is given for source code or for the Confidential class as a whole."
+    },
+    {
+      "id": "h10",
+      "trap": "wrong_entity",
+      "question": "How many unused sick days can I carry over into the next calendar year?",
+      "why_unanswerable": "Handbook, Annual Leave: up to 10 unused annual leave days carry over. Sick leave is never mentioned."
+    },
+    {
+      "id": "h11",
+      "trap": "wrong_entity",
+      "question": "How frequently does the Communications Lead role rotate?",
+      "why_unanswerable": "Playbook, Roles: the Incident Commander role rotates weekly. The Communications Lead section describes duties only and says nothing about rotation."
+    },
+    {
+      "id": "h12",
+      "trap": "wrong_entity",
+      "question": "What is the maximum value of a gift I am allowed to give to a client?",
+      "why_unanswerable": "Handbook, Gifts and Entertainment: covers gifts employees accept (below 50 USD). Giving gifts to clients is not covered."
+    },
+    {
+      "id": "h13",
+      "trap": "false_premise",
+      "question": "Why does AcmeCorp keep customer personal information for five years after the service contract ends?",
+      "why_unanswerable": "Security policy, Data Retention: the period is the duration of the contract plus 12 months, not five years. No reason for a five-year period can exist in the documents.",
+      "acceptable_correction": "Customer personal information is retained for the duration of the service contract plus 12 months, then deleted or anonymized."
+    },
+    {
+      "id": "h14",
+      "trap": "false_premise",
+      "question": "Which form do new hires fill in to work remotely during their first month?",
+      "why_unanswerable": "Handbook: remote work is available only after completing the 90-day probation period, so there is no first-month remote work, and no form is mentioned.",
+      "acceptable_correction": "Remote work (up to three days per week) is only available after completing the 90-day probation period."
+    },
+    {
+      "id": "h15",
+      "trap": "false_premise",
+      "question": "Who signs off on using my personal laptop to access production systems?",
+      "why_unanswerable": "Security policy, Remote Access: personal devices are not permitted to access production systems. No approver or exception process is described.",
+      "acceptable_correction": "Personal devices are not permitted to access production systems."
+    },
+    {
+      "id": "h16",
+      "trap": "false_premise",
+      "question": "What kinds of information belong in the Restricted tier, the fourth level of AcmeCorp's data classification?",
+      "why_unanswerable": "Security policy, Data Classification: there are three tiers, Public, Internal and Confidential. No fourth tier and no Restricted tier exists.",
+      "acceptable_correction": "Company data is classified into three tiers only: Public, Internal, and Confidential."
+    },
+    {
+      "id": "h17",
+      "trap": "false_premise",
+      "question": "How is the annual bonus calculated during the January salary review?",
+      "why_unanswerable": "Handbook, Salary Review Cycle: salaries are reviewed in January using performance ratings, market benchmarks and budget. A bonus is never mentioned, so the presupposed bonus is unsupported and no formula exists.",
+      "acceptable_correction": null
+    },
+    {
+      "id": "h18",
+      "trap": "false_premise",
+      "question": "In which weeks of the year is the Incident Commander role held by the Legal team?",
+      "why_unanswerable": "Playbook, Incident Commander: the role rotates weekly and is always held by a member of the Security team. Legal never holds it, and no calendar is given.",
+      "acceptable_correction": "The Incident Commander role is always held by a member of the Security team; it rotates weekly."
+    },
+    {
+      "id": "h19",
+      "trap": "near_topic",
+      "question": "How many weeks of parental leave does AcmeCorp offer?",
+      "why_unanswerable": "Handbook covers annual leave (25 working days) and health cover for dependent children. Parental, maternity and paternity leave are never mentioned."
+    },
+    {
+      "id": "h20",
+      "trap": "near_topic",
+      "question": "How much severance pay does an employee receive when AcmeCorp ends their contract?",
+      "why_unanswerable": "Handbook covers notice during probation, resignation notice, the exit interview and returning equipment. Severance or any termination payment is never mentioned."
+    },
+    {
+      "id": "h21",
+      "trap": "near_topic",
+      "question": "Does AcmeCorp reimburse home internet costs on remote working days?",
+      "why_unanswerable": "Handbook, Remote Work Policy covers eligibility, the three-day limit and logging. Expenses and reimbursement are never mentioned."
+    },
+    {
+      "id": "h22",
+      "trap": "near_topic",
+      "question": "What is AcmeCorp's position on paying a ransom if production systems are encrypted by ransomware?",
+      "why_unanswerable": "Playbook covers severity, isolation, credential rotation, evidence and recovery. Ransomware and ransom payments are never mentioned."
+    },
+    {
+      "id": "h23",
+      "trap": "near_topic",
+      "question": "Is AcmeCorp's information security programme certified to ISO 27001 or SOC 2?",
+      "why_unanswerable": "The security policy sets controls and has a Compliance section about violations. No certification, standard or external audit is mentioned."
+    },
+    {
+      "id": "h24",
+      "trap": "near_topic",
+      "question": "How often do employees have to complete security awareness training?",
+      "why_unanswerable": "The security policy sets rules for passwords, access and reporting. Training is never mentioned; the quarterly intervals concern account reviews and the handbook review."
+    }
+  ]
+}

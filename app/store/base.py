@@ -11,6 +11,8 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
+from app.access import Principal
+
 
 class VectorPoint(BaseModel):
     id: str
@@ -34,6 +36,7 @@ class VectorStore(Protocol):
         vector: list[float],
         limit: int = 10,
         filter_payload: dict[str, Any] | None = None,
+        principal: Principal | None = None,
     ) -> list[SearchHit]: ...
 
     def count(self) -> int: ...
@@ -41,3 +44,5 @@ class VectorStore(Protocol):
     def all_points(self) -> list[VectorPoint]: ...
 
     def delete_by_document(self, document_id: str) -> bool: ...
+
+    def release_document(self, document_id: str) -> None: ...

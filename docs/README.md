@@ -22,9 +22,8 @@ interfaces designed here. This trade-off is documented in every phase that touch
 | 6 | Containerization & One-Command Deployment | [phase-6-containerization.md](phases/phase-6-containerization.md) | **Complete** (image rebuild pending) |
 | 7 | CI/CD Quality Gates | [phase-7-ci.md](phases/phase-7-ci.md) | **Complete** |
 | 8 | Dashboard (Next.js) | [phase-8-dashboard.md](phases/phase-8-dashboard.md) | **Complete** |
-| 7 | CI/CD Quality Gates | phase-7-ci.md | Pending |
-| 8 | Dashboard (Next.js) | phase-8-dashboard.md | Pending |
 | 9 | Polish, Documentation & Case Study | phase-9-polish.md | Pending |
+| 10 | Safety, access rights and an agent interface | [SECURITY.md](SECURITY.md) | **Complete** (measurement running) |
 | — | Arabic pass (v1.1) | phase-arabic-pass.md | Planned |
 
 ## How to read this

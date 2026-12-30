@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from app.core.ingestion.safety import strip_invisible
+
 _BLANK_LINES_RE = re.compile(r"\n{3,}")
 _TRAILING_SPACE_RE = re.compile(r"[ \t]+(?=\n)")
 _LINE_LEAD_RE = re.compile(r"(?m)^[ \t]+")
@@ -18,6 +20,7 @@ _LINE_LEAD_RE = re.compile(r"(?m)^[ \t]+")
 def normalize_text(text: str) -> str:
     """Normalize unicode + whitespace for indexing.
 
+    - Characters a reader cannot see (zero-width, bidi, Unicode tags) are removed.
     - NFKC normalizes compatibility characters (ligatures, fullwidth forms).
     - CRLF/CR line endings become LF.
     - Runs of spaces/tabs collapse to a single space; trailing spaces before
@@ -27,7 +30,7 @@ def normalize_text(text: str) -> str:
     Note: leading-whitespace stripping flattens indented code blocks; acceptable
     for retrieval-focused ingestion (revisit if source code is indexed).
     """
-    text = unicodedata.normalize("NFKC", text)
+    text = unicodedata.normalize("NFKC", strip_invisible(text))
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"[ \t]+", " ", text)
     text = _LINE_LEAD_RE.sub("", text)

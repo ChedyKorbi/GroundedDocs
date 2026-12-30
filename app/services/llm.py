@@ -1,8 +1,9 @@
 """LLM client wrapper (Groq).
 
 Thin wrapper over the Groq SDK exposing completion with token accounting,
-optional JSON mode, and a single retry on transient failures. Model-agnostic by
-design — the provider is selected in config.
+optional schema-constrained JSON, and retries on transient failures. Errors that
+a retry cannot fix (retired model, bad key, daily quota used up) stop at once
+with a message that says what to change.
 """
 
 from __future__ import annotations
@@ -16,6 +17,14 @@ from pydantic import BaseModel
 from app.logging import get_logger
 
 logger = get_logger("app.services.llm")
+
+
+# A longer Retry-After means a daily quota, which waiting a minute will not fix.
+_MAX_RETRY_AFTER_S = 120.0
+
+
+class LLMUnavailableError(RuntimeError):
+    """The model cannot answer now. The message is safe to show to API callers."""
 
 
 class LLMResponse(BaseModel):
@@ -40,6 +49,7 @@ class LLMClient:
         max_retries: int = 4,
         api_keys: list[str] | None = None,
         key_cooldown_seconds: float = 300.0,
+        reasoning_effort: str | None = None,
     ) -> None:
         from groq import Groq
 
@@ -55,6 +65,8 @@ class LLMClient:
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.max_retries = max_retries
+        # Only gpt-oss models take low/medium/high; others reject the parameter.
+        self.reasoning_effort = reasoning_effort if "gpt-oss" in model else None
 
     def _client(self) -> Any:
         """Next Groq client, rotating across keys and skipping exhausted ones.
@@ -69,7 +81,7 @@ class LLMClient:
         idx = pool[self._round_robin % len(pool)]
         self._round_robin += 1
         self._last_key_index = idx
-        return self._client_type(api_key=self._keys[idx])
+        return self._client_type(api_key=self._keys[idx], max_retries=0)
 
     def _note_rate_limit(self, exc: Exception) -> None:
         """Cool down the key that hit a rate limit."""
@@ -82,9 +94,11 @@ class LLMClient:
         user: str,
         json_mode: bool = False,
         max_tokens: int | None = None,
+        json_schema: dict[str, object] | None = None,
     ) -> LLMResponse:
         """Run a chat completion; returns text + token usage.
 
+        `json_schema` constrains the output to that schema (strict mode).
         Retries on transient failures. 429 rate limits honor the server's
         Retry-After header when present, otherwise back off exponentially
         (capped at 60s per attempt) so long eval runs ride out per-minute
@@ -99,7 +113,14 @@ class LLMClient:
             "temperature": self.temperature,
             "max_tokens": max_tokens or self.max_tokens,
         }
-        if json_mode:
+        if self.reasoning_effort:
+            kwargs["reasoning_effort"] = self.reasoning_effort
+        if json_schema is not None:
+            kwargs["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "result", "strict": True, "schema": json_schema},
+            }
+        elif json_mode:
             kwargs["response_format"] = {"type": "json_object"}
 
         last_error: Exception | None = None
@@ -116,6 +137,7 @@ class LLMClient:
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 self._note_rate_limit(exc)
+                self._raise_if_permanent(exc)
                 if attempt >= self.max_retries:
                     break
                 delay = self._backoff_seconds(exc, attempt)
@@ -125,16 +147,38 @@ class LLMClient:
                 )
                 time.sleep(delay)
         logger.error("llm_completion_failed", extra={"model": self.model, "error": str(last_error)})
-        raise RuntimeError(f"LLM completion failed: {last_error}") from last_error
+        raise LLMUnavailableError(
+            f"the language model '{self.model}' did not answer after {self.max_retries + 1} tries"
+        ) from last_error
+
+    def _raise_if_permanent(self, exc: Exception) -> None:
+        """Stop early on errors that another attempt cannot fix."""
+        status = getattr(exc, "status_code", None)
+        if status == 404:
+            raise LLMUnavailableError(
+                f"model '{self.model}' is not available on Groq (it may have been retired); "
+                "set GROUNDEDDOCS_MODELS_LLM_MODEL / _JUDGE_MODEL to a current one"
+            ) from exc
+        if status in (401, 403):
+            raise LLMUnavailableError("the Groq API key was rejected") from exc
+        if status == 429 and self._retry_after(exc) > _MAX_RETRY_AFTER_S:
+            now = time.time()
+            if all(self._cooldown.get(i, 0.0) > now for i in range(len(self._keys))):
+                raise LLMUnavailableError(
+                    f"the daily Groq quota for '{self.model}' is used up"
+                ) from exc
+
+    @staticmethod
+    def _retry_after(exc: Exception) -> float:
+        response = getattr(exc, "response", None)
+        header = response.headers.get("Retry-After") if response is not None else None
+        return float(header) if header and header.isdigit() else 0.0
 
     @staticmethod
     def _backoff_seconds(exc: Exception, attempt: int) -> float:
-        retry_after = getattr(exc, "response", None)
-        if retry_after is not None:
-            header = retry_after.headers.get("Retry-After")
-            if header and header.isdigit():
-                retry_after_seconds = float(header)
-                return min(retry_after_seconds, 60.0)
+        retry_after = LLMClient._retry_after(exc)
+        if retry_after:
+            return min(retry_after, 60.0)
         delay = 4.0 * float(2**attempt)
         return delay if delay <= 60.0 else 60.0
 

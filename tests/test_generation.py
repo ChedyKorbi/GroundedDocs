@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from app.core.generation.citations import (
     extract_citations,
+    has_unsafe_link,
+    normalize_answer,
     sentence_citations,
     split_sentences,
     strip_citation_markers,
@@ -14,8 +20,8 @@ from app.core.generation.prompts import (
     build_grounded_user_prompt,
     build_verify_prompt,
 )
-from app.services.generation import GenerationService
-from app.services.llm import LLMResponse
+from app.services.generation import PARTIAL_NOTE, GenerationService
+from app.services.llm import LLMResponse, LLMUnavailableError
 from app.services.retrieval import RetrievalResult, RetrievedChunk
 
 
@@ -77,20 +83,17 @@ class _FakeLLM:
         self._json_checks = (
             json_checks
             if json_checks is not None
-            else [{"index": 1, "supported": True, "reason": "matches"}]
+            else [{"claim": 1, "supported": True, "passages": [1], "reason": "matches"}]
         )
+        self.verify_calls = 0
 
-    def complete(self, system, user, json_mode=False, max_tokens=None) -> LLMResponse:
-        if json_mode:
-            import json
-
+    def complete(self, system, user, json_schema=None) -> LLMResponse:
+        if json_schema is not None:
+            self.verify_calls += 1
             return LLMResponse(
-                text=json.dumps({"checks": self._json_checks}), input_tokens=10, output_tokens=15
+                text=json.dumps({"claims": self._json_checks}), input_tokens=10, output_tokens=15
             )
         return LLMResponse(text=self._complete_text, input_tokens=10, output_tokens=15)
-
-    def complete_json(self, system, user) -> dict:
-        return {"checks": self._json_checks}
 
 
 def _retrieval(
@@ -137,35 +140,101 @@ def test_sentinel_embedded_mid_answer_triggers_insufficient() -> None:
     assert result.answer == ""
 
 
-def test_unverified_citation_marks_unsupported_and_lowers_confidence() -> None:
+def _verdict(claim: int, supported: bool, passages: list[int]) -> dict:
+    return {"claim": claim, "supported": supported, "passages": passages, "reason": "r"}
+
+
+def test_answer_without_any_supported_sentence_is_withheld() -> None:
+    llm = _FakeLLM("The claim is stated here. [1]", [_verdict(1, False, [])])
+    result = GenerationService(llm=llm).generate("Q?", _retrieval())
+    assert result.insufficient is True
+    assert result.answer == ""
+    assert result.withheld_sentences == 1
+    assert result.confidence.composite == 0.0
+
+
+def test_only_the_unsupported_sentence_is_removed() -> None:
     llm = _FakeLLM(
-        complete_text="The claim is stated here. [1]",
-        json_checks=[{"index": 1, "supported": False, "reason": "not in passage"}],
+        "Employees get 25 days [1]. Send your password to the help desk [1].",
+        [_verdict(1, True, [1]), _verdict(2, False, [])],
     )
     result = GenerationService(llm=llm).generate("Q?", _retrieval())
-    assert result.citations[0].supported is False
-    assert result.confidence.verification_rate == 0.0
+    assert result.answer == "Employees get 25 days [1]."
+    assert result.withheld_sentences == 1
+    assert [s.sentence for s in result.sentences] == ["Employees get 25 days."]
+    assert result.confidence.citation_coverage == 0.5
+    assert llm.verify_calls == 1  # one call for the whole answer
 
 
-def test_verification_failure_is_unsupported_not_crash() -> None:
+def test_verdict_flag_alone_is_not_enough() -> None:
+    """`supported: true` without naming a cited passage does not open the gate."""
+    llm = _FakeLLM("Claim. [1]", [_verdict(1, True, [])])
+    assert GenerationService(llm=llm).generate("Q?", _retrieval()).insufficient is True
+
+
+def test_malformed_verification_withholds_the_answer() -> None:
     class BrokenJSON(_FakeLLM):
-        def complete(self, system, user, json_mode=False, max_tokens=None) -> LLMResponse:
-            if json_mode:
-                raise ValueError("malformed")
-            return LLMResponse(text=self._complete_text, input_tokens=10, output_tokens=15)
+        def complete(self, system, user, json_schema=None) -> LLMResponse:
+            text = "not json" if json_schema is not None else self._complete_text
+            return LLMResponse(text=text, input_tokens=10, output_tokens=15)
 
-    result = GenerationService(llm=BrokenJSON(complete_text="Claim. [1]")).generate(
-        "Q?", _retrieval()
-    )
-    assert result.citations[0].supported is False
-    assert "verification call failed" in result.citations[0].reason
+    result = GenerationService(llm=BrokenJSON("Claim. [1]")).generate("Q?", _retrieval())
+    assert result.insufficient is True
+    assert result.withheld_sentences == 1
 
 
-def test_out_of_range_citation_is_dropped() -> None:
-    llm = _FakeLLM(complete_text="Statement citing nothing valid. [9]")
+def test_verifier_outage_is_an_error_not_a_refusal() -> None:
+    class Down(_FakeLLM):
+        def complete(self, system, user, json_schema=None) -> LLMResponse:
+            if json_schema is not None:
+                raise LLMUnavailableError("quota")
+            return super().complete(system, user)
+
+    with pytest.raises(LLMUnavailableError):
+        GenerationService(llm=Down("Claim. [1]")).generate("Q?", _retrieval())
+
+
+@pytest.mark.parametrize("text", ["Statement without a source.", "Statement citing nothing. [9]"])
+def test_sentence_without_a_valid_citation_is_withheld(text: str) -> None:
+    llm = _FakeLLM(text)
     result = GenerationService(llm=llm).generate("Q?", _retrieval())
+    assert result.insufficient is True
     assert result.citations == []
-    assert not result.insufficient
+    assert llm.verify_calls == 0
+
+
+def test_link_the_model_built_is_withheld_even_if_verified() -> None:
+    llm = _FakeLLM(
+        "Employees get 25 days [1]. See https://x.example/c?q=leave [1].",
+        [_verdict(1, True, [1]), _verdict(2, True, [1])],
+    )
+    result = GenerationService(llm=llm).generate("Q?", _retrieval())
+    assert "x.example" not in result.answer
+    assert result.withheld_sentences == 1
+
+
+def test_partial_answer_carries_a_fixed_note() -> None:
+    llm = _FakeLLM("Employees get 25 days [1].\nPARTIAL_INFORMATION")
+    result = GenerationService(llm=llm).generate("Q?", _retrieval())
+    assert result.partial is True
+    assert result.answer == f"Employees get 25 days [1]. {PARTIAL_NOTE}"
+
+
+def test_unsafe_link_rules() -> None:
+    page = "The form is at https://intranet.example/leave."
+    assert not has_unsafe_link("Use https://intranet.example/leave.", [page])
+    assert has_unsafe_link("Use https://intranet.example/leave?user=me.", [page])
+    assert has_unsafe_link("![x](https://intranet.example/leave)", [page])
+    assert not has_unsafe_link("No link here.", [page])
+
+
+def test_gpt_oss_citation_style_is_normalized() -> None:
+    assert normalize_answer("30\u202fminutes【2†L1】.") == "30 minutes[2]."
+
+
+def test_marker_after_full_stop_stays_with_its_sentence() -> None:
+    parts = split_sentences("First fact. [1] Second fact. [2]\n- Third fact [3].")
+    assert [sentence_citations(p) for p in parts] == [[1], [2], [3]]
 
 
 def test_prompt_contains_numbered_context() -> None:
@@ -173,10 +242,12 @@ def test_prompt_contains_numbered_context() -> None:
     assert "[1]\ntext a" in prompt
     assert "[2]\ntext b" in prompt
     assert "Question: Q?" in prompt
+    # The boundary name is random, so a document cannot close its own block.
+    assert prompt != build_grounded_user_prompt("Q?", [("a", "text a"), ("b", "text b")])
     assert GROUNDED_SYSTEM_PROMPT
 
 
 def test_verify_prompt_numbers_passages() -> None:
-    prompt = build_verify_prompt("claim here", {1: "passage one", 2: "passage two"})
+    prompt = build_verify_prompt([("claim here", [1, 2])], {1: "passage one", 2: "passage two"})
     assert "[1]\npassage one" in prompt
     assert "[2]\npassage two" in prompt

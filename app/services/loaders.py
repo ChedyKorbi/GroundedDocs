@@ -7,11 +7,14 @@ chunks with its metadata.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from app.access import parse_access
 from app.core.ingestion.normalizer import normalize_text
+from app.core.ingestion.safety import strip_hidden_markup
 
 SUPPORTED_EXTENSIONS = {".md", ".markdown", ".txt", ".html", ".htm", ".pdf"}
 
@@ -22,6 +25,7 @@ class LoadedSegment:
     page: int | None = None
     title: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    access: list[str] = field(default_factory=list)
 
 
 class UnsupportedFormatError(ValueError):
@@ -35,8 +39,14 @@ def load_document(path: Path) -> list[LoadedSegment]:
         raise UnsupportedFormatError(f"unsupported format: {extension}")
 
     if extension in {".md", ".markdown", ".txt"}:
+        raw = path.read_text(encoding="utf-8")
+        body, access = _split_front_matter(raw)
         return [
-            LoadedSegment(text=normalize_text(path.read_text(encoding="utf-8")), title=path.stem)
+            LoadedSegment(
+                text=normalize_text(strip_hidden_markup(body)),
+                title=path.stem,
+                access=access,
+            )
         ]
 
     if extension in {".html", ".htm"}:
@@ -48,14 +58,28 @@ def load_document(path: Path) -> list[LoadedSegment]:
     raise UnsupportedFormatError(f"no loader for: {extension}")
 
 
-def _load_html(path: Path) -> LoadedSegment:
-    from langchain_community.document_loaders import BSHTMLLoader
+_FRONT_MATTER_RE = re.compile(r"\A\ufeff?---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
+_ACCESS_RE = re.compile(r"(?mi)^access[ \t]*:[ \t]*(.*)$")
 
-    loader = BSHTMLLoader(str(path))
-    docs = loader.load()
-    title = docs[0].metadata.get("title") if docs else None
-    text = normalize_text("\n\n".join(doc.page_content for doc in docs))
-    return LoadedSegment(text=text, title=title)
+
+def _split_front_matter(raw: str) -> tuple[str, list[str]]:
+    """Read an optional `access: hr, legal` label from a leading `---` block."""
+    block = _FRONT_MATTER_RE.match(raw)
+    label = _ACCESS_RE.search(block.group(1)) if block else None
+    if block is None or label is None:
+        return raw, []
+    return raw[block.end() :], parse_access(label.group(1).strip().strip("[]\"'"))
+
+
+def _load_html(path: Path) -> LoadedSegment:
+    from bs4 import BeautifulSoup
+
+    raw = path.read_text(encoding="utf-8")
+    soup = BeautifulSoup(strip_hidden_markup(raw), "html.parser")
+    for tag in soup(["script", "style", "template", "noscript"]):
+        tag.decompose()
+    title = soup.title.get_text(strip=True) if soup.title else None
+    return LoadedSegment(text=normalize_text(soup.get_text()), title=title)
 
 
 def _load_pdf(path: Path) -> list[LoadedSegment]:

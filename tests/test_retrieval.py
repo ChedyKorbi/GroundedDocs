@@ -5,7 +5,7 @@ import pytest
 from app.core.retrieval.fusion import rrf_fuse
 from app.core.retrieval.rerank import CrossEncoderReranker, LlmJudgeReranker, build_reranker
 from app.core.retrieval.sparse import SparseIndex, tokenize
-from app.store.base import VectorPoint
+from app.store.base import SearchHit, VectorPoint
 
 
 class TestSparseIndex:
@@ -97,6 +97,23 @@ class TestRerank:
         reranker, name = build_reranker()
         assert isinstance(reranker, LlmJudgeReranker)
         assert name == "llm_judge"
+
+    def test_llm_judge_scores_all_candidates_in_one_call(self) -> None:
+        from app.services.llm import LLMResponse
+
+        reranker = LlmJudgeReranker(api_key="sk-fake")
+        calls = []
+
+        class _Llm:
+            def complete(self, system, user, json_schema=None) -> LLMResponse:
+                calls.append(user)
+                text = '{"scores": [{"passage": 2, "score": 9}, {"passage": 1, "score": 30}]}'
+                return LLMResponse(text=text, input_tokens=1, output_tokens=1)
+
+        reranker.llm = _Llm()  # type: ignore[assignment]
+        hits = [SearchHit(id=str(i), score=0.0, payload={"text": f"t{i}"}) for i in range(3)]
+        assert reranker.rerank("q", hits) == [1.0, 0.9, 0.0]
+        assert len(calls) == 1
 
 
 def _fake_settings():

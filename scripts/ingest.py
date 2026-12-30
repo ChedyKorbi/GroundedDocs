@@ -16,11 +16,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.access import parse_access
 from app.config import get_settings
 from app.core.ingestion.dedup import Deduplicator
 from app.services.container import resolve_active_collection
 from app.services.embeddings import EmbeddingService
 from app.services.ingestion import IngestionPipeline, IngestReport
+from app.services.safety_scan import build_scanner
 from app.store.qdrant import QdrantStore
 
 
@@ -29,7 +31,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("paths", nargs="+", type=Path, help="files or directories to ingest")
     parser.add_argument("--no-dedup", action="store_true", help="disable deduplication")
     parser.add_argument("--strategy", default=None, help="override default chunking strategy")
+    parser.add_argument("--access", default=None, help="groups that may read them, e.g. hr,legal")
     args = parser.parse_args(argv)
+    access = parse_access(args.access) if args.access else None
 
     settings = get_settings()
     store = QdrantStore(
@@ -61,20 +65,24 @@ def main(argv: list[str] | None = None) -> int:
         overlap=settings.ingestion_overlap,
         default_strategy=args.strategy or settings.ingestion_default_strategy,
         dedup=dedup,
+        scanner=build_scanner(settings),
     )
 
     reports: list[IngestReport] = []
     for path in args.paths:
         if path.is_dir():
-            reports.extend(pipeline.ingest_directory(path))
+            reports.extend(pipeline.ingest_directory(path, access=access))
         elif path.is_file():
-            reports.append(pipeline.ingest_file(path))
+            reports.append(pipeline.ingest_file(path, access=access))
         else:
             print(f"skipping missing path: {path}", file=sys.stderr)
 
     print(json.dumps([r.model_dump(mode="json") for r in reports], indent=2))
     total_inserted = sum(r.inserted for r in reports)
     total_skipped = sum(r.skipped for r in reports)
+    for r in reports:
+        if r.quarantined:
+            print(f"held back for review: {r.file} ({', '.join(r.safety_flags)})", file=sys.stderr)
     print(
         f"\ntotal: {len(reports)} files, {total_inserted} inserted, "
         f"{total_skipped} skipped (dedup), index now has {store.count()} chunks",
