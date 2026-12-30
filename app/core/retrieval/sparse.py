@@ -40,7 +40,8 @@ class SparseIndex:
             self._ids.append(point.id)
             self._payloads[point.id] = point.payload
             tokenized.append(tokenize(point.payload.get("text", "")))
-        self._bm25 = BM25Okapi(tokenized)
+        # BM25Okapi divides by the corpus size, so an empty index stays unbuilt.
+        self._bm25 = BM25Okapi(tokenized) if any(tokenized) else None
         self.size = len(points)
 
     def is_built(self) -> bool:
