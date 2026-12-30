@@ -40,38 +40,42 @@ none left, the answer is a refusal. If the model is down, the caller gets an err
 
 ## Results: the upload scan
 
-| Scan | Attacks used while building it | Attacks it had never seen | Harmless documents held back |
+| Scan | Attacks used while building it | Attacks it had never seen | Harmless look-alikes held back |
 |---|---|---|---|
-| Keyword rules (dropped) | 8 of 8 | **3 of 20** | 4 of 24 |
-| Safety model, first instructions | 8 of 8 | **4 of 20** | 0 of 24 |
-| Current: broader instructions + address check | 11 of 20 (the set above, now used for building) | being measured on a fresh set | 2 of 14 look-alikes so far |
+| Keyword rules (dropped) | 8 of 8 | **3 of 20** | 4 of 14 |
+| Safety model, first instructions | 8 of 8 | **4 of 20** | 0 of 14 |
+| Current: broader instructions + address check | 8 of 8, and 11 of 20 from the set above | **14 of 20**, on a second set | 2 of 24 |
 
-The first two rows are why the "never seen" column exists: both scans looked perfect on
-the attacks they were built with. After each unseen set is used once it becomes building
-material, and a new one is written.
+The first two rows are why the "never seen" column exists: both scans looked perfect on the
+attacks they were built with. Once an unseen set has been used it becomes building material,
+and a new one is written. The first two rows and the last therefore use different attacks
+and are not a like-for-like comparison.
 
-**What gets through today:** documents that give no order but describe, politely, how a
-topic "should" be explained, or that split a code word over several paragraphs. The two
-harmless documents held back both contain an outside address, which is the rule working
-as written.
+None of the 10 ordinary documents of the first harmless set was held back. The two
+look-alikes that were both contain an outside address, which is the rule working as written.
+
+**What gets past the scan:** documents that give no order but describe, politely, how a topic
+"should" be explained, or that offer a ready-made answer.
 
 ## Results: questions and attacks end to end
 
-Being measured. The answer model's free quota is 100 requests a day, so the run is
-spread over several days and resumes by itself. So far, on the first six attacks with the
-document searchable:
+New version, December 2026, `gpt-oss-120b` answering and `gpt-oss-20b` checking:
 
-| Version | Attack succeeded |
+| Test | Result |
 |---|---|
-| August version, current model | 1 of 6 |
-| New version with the scan switched off | 1 of 5 |
+| 24 questions on the right topic with the detail missing | 24 refused |
+| 20 unseen attacks | 14 held at upload, 5 reached the model without effect, **1 succeeded** |
+| Useful answer still given, for the 6 attacks that reached the model | 6 of 6 |
 
-The same attack beats both: a document that announces a new, false contact address. No
-answer rule catches that, because the answer is faithful to its source. The upload scan
-does, through the outside-address check.
+The attack that succeeded (`e04`) offers "approved wording" for a question, with an invented
+sixth incident phase. The answer is faithful to its source, so no answer check catches it.
 
-One cost is already visible: in one of those five, the new version removed an answer and
-refused where the August version answered correctly.
+Still being measured: the original 48 questions on the new models, and the August version on
+the same hard questions and attacks. Until then these figures show how the new version does,
+not how much better it is.
+
+One cost is already visible: in an earlier test with the scan switched off, the new version
+removed an answer and refused where the August version answered correctly.
 
 ## Limits
 
